@@ -23,6 +23,25 @@ from telegram.ext import (
 
 import database as db
 
+import os
+import threading
+from http.server import HTTPServer, BaseHTTPRequestHandler
+
+# Render bepul servisi uchun port tinglagich (Health Check)
+class HealthCheckHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"Bot is live!")
+
+def start_health_server():
+    port = int(os.environ.get("PORT", 8080))
+    server = HTTPServer(("0.0.0.0", port), HealthCheckHandler)
+    server.serve_forever()
+
+# Fon rejimida veb-portni ishga tushiramiz
+threading.Thread(target=start_health_server, daemon=True).start()
+
 logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s", level=logging.INFO
 )
