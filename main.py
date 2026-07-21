@@ -1,14 +1,13 @@
 """
-bot.py
-Shaxsiy lug'at-quiz Telegram boti.
-
-Yangi buyruq:
-- /clear - barcha so'zlarni to'liq o'chirib tashlash.
+main.py
+Shaxsiy lug'at-quiz Telegram boti va Render Health Check serveri.
 """
 
 import logging
 import os
 import random
+import threading
+from http.server import HTTPServer, BaseHTTPRequestHandler
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Poll, Update
 from telegram.ext import (
@@ -23,44 +22,47 @@ from telegram.ext import (
 
 import database as db
 
-import os
-import threading
-from http.server import HTTPServer, BaseHTTPRequestHandler
-
-# Render bepul servisi uchun port tinglagich (Health Check)
+# ---------------------------------------------------------------------------
+# Render Web Service Health Check Server (Render tekin serveri uchun)
+# ---------------------------------------------------------------------------
 class HealthCheckHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200)
         self.end_headers()
         self.wfile.write(b"Bot is live!")
 
+    def do_HEAD(self):
+        self.send_response(200)
+        self.end_headers()
+
 def start_health_server():
     port = int(os.environ.get("PORT", 8080))
     server = HTTPServer(("0.0.0.0", port), HealthCheckHandler)
     server.serve_forever()
 
-# Fon rejimida veb-portni ishga tushiramiz
+# Fon rejimida Render portini tinglaymiz
 threading.Thread(target=start_health_server, daemon=True).start()
 
+# ---------------------------------------------------------------------------
+# Logging va O'zgaruvchilar
+# ---------------------------------------------------------------------------
 logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s", level=logging.INFO
 )
 logger = logging.getLogger(__name__)
 
-# So'z va tarjimani ajratish uchun ruxsat etilgan ajratkichlar
 DELIMITERS = [" - ", " – ", " — ", "="]
 
-QUIZ_LENGTH = 20  # bitta test sessiyasidagi savollar soni
-MIN_WORDS_FOR_QUIZ = 2  # test boshlanishi uchun kamida shuncha so'z kerak
-QUESTION_TIME = 30  # har bir savol uchun soniyada vaqt (Telegram poll timeri)
+QUIZ_LENGTH = 20
+MIN_WORDS_FOR_QUIZ = 2
+QUESTION_TIME = 30
 
-POLL_OPTION_MAX_LEN = 100  # Telegram cheklovi: poll variant matni 100 belgidan oshmasin
-POLL_QUESTION_MAX_LEN = 300  # Telegram cheklovi: poll savol matni 300 belgidan oshmasin
-MAX_MISTAKES_TO_SHOW = 10  # Natijada ko'rsatish uchun maksimal xatolar soni
+POLL_OPTION_MAX_LEN = 100
+POLL_QUESTION_MAX_LEN = 300
+MAX_MISTAKES_TO_SHOW = 10
 
 
 def clean_text(text: str) -> str:
-    """Matnni tozalaydi va agar ko'p qatorli bo'lsa, faqat 1-qatorni oladi."""
     if not text:
         return ""
     lines = [line.strip() for line in str(text).splitlines() if line.strip()]
@@ -68,14 +70,12 @@ def clean_text(text: str) -> str:
 
 
 def truncate(text: str, max_len: int) -> str:
-    """Matnni Telegram cheklovidan oshib ketmasligi uchun qisqartiradi."""
     if len(text) <= max_len:
         return text
     return text[: max_len - 1].rstrip() + "…"
 
 
 def parse_word_pair(text: str):
-    """'apple - olma' kabi matnni (savol, javob) juftligiga ajratadi."""
     for delim in DELIMITERS:
         if delim in text:
             parts = text.split(delim, 1)
@@ -88,7 +88,6 @@ def parse_word_pair(text: str):
 
 
 def sanitize_db_words(user_id: int = None):
-    """Bazada oldin buzilib saqlanib qolgan (ko'p qatorli) so'zlarni avtomatik tozalaydi."""
     try:
         words = db.get_all_words(user_id) if user_id else []
         for w in words:
@@ -102,7 +101,7 @@ def sanitize_db_words(user_id: int = None):
 
 
 # ---------------------------------------------------------------------------
-# Oddiy buyruqlar
+# Buyruqlar (Commands)
 # ---------------------------------------------------------------------------
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -172,7 +171,6 @@ async def delete_word_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def clear_all_words_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Foydalanuvchining barcha so'zlarini o'chirib tashlaydi."""
     user_id = update.effective_user.id
     words = db.get_all_words(user_id)
     if not words:
@@ -344,7 +342,6 @@ async def send_quiz_poll(chat_id: int, user_id: int, context: ContextTypes.DEFAU
 
 
 async def finish_quiz(chat_id: int, context: ContextTypes.DEFAULT_TYPE):
-    """Test yakunida natijalarni ko'rsatadi."""
     correct = context.user_data.get("quiz_correct", 0)
     total = context.user_data.get("quiz_total", 0)
     mistakes = context.user_data.get("quiz_mistakes", [])
@@ -420,7 +417,6 @@ async def handle_poll_answer(update: Update, context: ContextTypes.DEFAULT_TYPE)
 
 
 async def poll_timeout(context: ContextTypes.DEFAULT_TYPE):
-    """Foydalanuvchi vaqtida javob bermasa, avtomatik keyingi savolga o'tadi."""
     data = context.job.data
     poll_id = data["poll_id"]
 
@@ -458,7 +454,6 @@ async def poll_timeout(context: ContextTypes.DEFAULT_TYPE):
 
 
 async def handle_text_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Yangi so'z(lar) qo'shish uchun ishlatiladi."""
     user_id = update.effective_user.id
     raw_text = update.message.text.strip()
     lines = [line.strip() for line in raw_text.splitlines() if line.strip()]
@@ -505,18 +500,11 @@ async def handle_text_message(update: Update, context: ContextTypes.DEFAULT_TYPE
     await update.message.reply_html(text)
 
 
-# ---------------------------------------------------------------------------
-# Ishga tushirish
-# ---------------------------------------------------------------------------
-
 def main():
     token = os.environ.get("TELEGRAM_BOT_TOKEN")
     if not token:
         raise SystemExit(
-            "XATOLIK: TELEGRAM_BOT_TOKEN muhit o'zgaruvchisi topilmadi.\n"
-            "BotFather'dan olgan tokeningizni quyidagicha o'rnating:\n"
-            "  export TELEGRAM_BOT_TOKEN='sizning_tokeningiz'\n"
-            "yoki .env faylida saqlang (README.md ga qarang)."
+            "XATOLIK: TELEGRAM_BOT_TOKEN muhit o'zgaruvchisi topilmadi."
         )
 
     db.init_db()
@@ -525,9 +513,7 @@ def main():
 
     if application.job_queue is None:
         raise SystemExit(
-            "XATOLIK: JobQueue topilmadi.\n"
-            "Buni o'rnatish uchun terminalda shuni yozing:\n"
-            '  pip install "python-telegram-bot[job-queue]"==21.4'
+            "XATOLIK: JobQueue topilmadi."
         )
 
     application.add_handler(CommandHandler("start", start))
