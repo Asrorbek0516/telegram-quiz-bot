@@ -3,6 +3,7 @@ main.py
 Shaxsiy lug'at-quiz Telegram boti va Render Health Check serveri.
 """
 
+import asyncio
 import logging
 import os
 import random
@@ -529,6 +530,14 @@ def main():
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text_message))
 
     logger.info("Bot ishga tushdi...")
+
+    # Python 3.10+ event loop fix
+    try:
+        loop = asyncio.get_event_loop()
+    except RuntimeError:
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+
     application.run_polling()
 
 
